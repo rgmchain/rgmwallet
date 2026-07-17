@@ -1513,7 +1513,7 @@ class RGMWalletWindow(QMainWindow):
             self.immature_label.setText("")
 
         # Buttons state — lock SegWit/PQ until block 50,000
-        pq_height = 200
+        pq_height = 50_000
         pq_unlocked = current_height >= pq_height
         remaining   = max(0, pq_height - current_height)
         pq_lib_ok   = is_pq_available()
