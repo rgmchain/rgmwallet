@@ -1,0 +1,42 @@
+# ── RGMWallet — .gitignore ──────────────────────────────────────────
+# ═══ КРИТИЧНО: файлы кошельков = приватные ключи. НИКОГДА в git! ═══
+wallets/
+*.rgmw
+*.dat
+
+# Сборка PyInstaller — exe идёт в Releases, не в git
+build/
+dist/
+*.spec.bak
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+
+# Внешняя библиотека — ставится по инструкции (pip install liboqs-python),
+# вендорить бинарники в репо не нужно
+liboqs/
+oqs.dll
+
+# Архив старых версий и рабочий мусор
+old/
+*.jpg
+*.png
+*.txt
+!requirements.txt
+2.txt
+
+# Девлоги и отчёты (пароли, инфраструктура)
+*devlog*
+*session_report*
+
+# Редакторы / ОС
+*.swp
+*~
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
