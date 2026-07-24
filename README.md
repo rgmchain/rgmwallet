@@ -1,4 +1,7 @@
 <div align="center">
+<img src="doc/screenshot.png" width="700" alt="RGMWallet">
+</div>
+<div align="center">
 
 # RGMWallet
 
