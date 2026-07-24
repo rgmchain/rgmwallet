@@ -1,7 +1,3 @@
-<div align="center">
-<img src="screenshot.png" width="700" alt="RGMWallet">
-</div>
-<div align="center">
 
 # RGMWallet
 
@@ -11,6 +7,7 @@
 [![Website](https://img.shields.io/badge/website-rgmchain.net-f6c90e)](https://rgmchain.net)
 [![Telegram](https://img.shields.io/badge/telegram-@RGM__Core-229ED9)](https://t.me/RGM_Core)
 
+<img src="screenshot.png" width="700" alt="RGMWallet">
 </div>
 
 ---
