@@ -1,4 +1,4 @@
-
+<div align="center">
 # RGMWallet
 
 **Lightweight SPV wallet for RGMChain with post-quantum support**
