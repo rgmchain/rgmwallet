@@ -259,6 +259,22 @@ class RGMWallet:
     def get_address_info(self, address: str) -> Optional[AddressInfo]:
         return self._addresses.get(address)
 
+    def remove_address(self, address: str):
+        """Полностью удалить адрес из кошелька (ключ включительно).
+        ВНИМАНИЕ: вызывающий код обязан заранее убедиться, что адрес
+        чистый (нулевой баланс, нет UTXO/истории) — иначе потеря монет,
+        а для PQ ключ невосстановим. Метод сам по себе защиту не делает."""
+        info = self._addresses.get(address)
+        if not info:
+            raise ValueError("Address not found in wallet")
+        # Страховка на уровне данных: не удаляем при наличии UTXO
+        if any(u.address == address for u in self._utxos):
+            raise ValueError("Address has UTXOs — refusing to delete")
+        sh = info.scripthash
+        self._addresses.pop(address, None)
+        self._scripthash_to_addr.pop(sh, None)
+        self._balances.pop(sh, None)
+
     def is_mine(self, address: str) -> bool:
         return address in self._addresses
 
@@ -601,15 +617,22 @@ class RGMWallet:
     def save(self, filepath: str, password: str):
         """Save encrypted wallet to file (always using the current,
         strongest scrypt parameters)."""
-        # SegWit и PQ адреса НЕ восстанавливаются из mnemonic автоматически:
-        # SegWit — восстановим по индексу деривации, но только если знаем,
-        # сколько их было; PQ — ключи независимы от seed (liboqs), поэтому
-        # их надо сохранять ЦЕЛИКОМ, иначе монеты на PQ-адресах теряются
-        # навсегда после закрытия кошелька.
+        # Все адреса теперь сохраняются ЯВНЫМ списком (legacy тоже) — иначе
+        # удаление legacy-адреса не переживало перезапуск: load() регенерил
+        # весь диапазон 0..receive_index и воскрешал удалённый адрес.
+        # SegWit — восстановим по индексу деривации (ключи выводятся из seed);
+        # PQ — ключи независимы от seed (liboqs), сохраняем ЦЕЛИКОМ, иначе
+        # монеты на PQ-адресах теряются навсегда после закрытия кошелька.
+        legacy_addrs = []
         segwit_addrs = []
         pq_addrs     = []
         for addr, info in self._addresses.items():
-            if info.addr_type == 'p2wpkh':
+            if info.addr_type == 'p2pkh':
+                legacy_addrs.append({
+                    'index':     info.index,
+                    'is_change': info.is_change,
+                })
+            elif info.addr_type == 'p2wpkh':
                 segwit_addrs.append({
                     'index':     info.index,
                     'is_change': info.is_change,
@@ -622,11 +645,12 @@ class RGMWallet:
                 })
 
         data = {
-            'version':  2,
+            'version':  3,   # schema bump: legacy_addrs added (explicit list)
             'mnemonic': self._mnemonic,
             'network':  self.network['name'],
             'receive_index': self._receive_index,
             'change_index':  self._change_index,
+            'legacy_addrs':  legacy_addrs,
             'segwit_addrs':  segwit_addrs,
             'pq_addrs':      pq_addrs,
         }
@@ -659,18 +683,37 @@ class RGMWallet:
 
         data = json.loads(plaintext.decode())
         wallet = cls.from_mnemonic(data['mnemonic'], network)
-        # Догенерируем адреса ОТ текущего фактического индекса ДО сохранённого.
-        # Индексы НЕ перезаписываем заранее: _generate_addresses стартует от
-        # текущего индекса и сам его продвигает. Старый код сначала подменял
-        # индекс, а потом генерировал «разницу» поверх — каждая загрузка
-        # раздувала кошелёк (20 → 30 → 90 → 170 адресов) и оставляла дыры
-        # в деривации.
+
         saved_r = int(data.get('receive_index', wallet._receive_index))
         saved_c = int(data.get('change_index',  wallet._change_index))
-        wallet._generate_addresses(
-            count=max(0, saved_r - wallet._receive_index), change=False)
-        wallet._generate_addresses(
-            count=max(0, saved_c - wallet._change_index),  change=True)
+
+        if 'legacy_addrs' in data:
+            # Новый формат (schema v3): legacy хранятся ЯВНЫМ списком, как
+            # SegWit/PQ, поэтому удаления сохраняются между запусками.
+            # from_mnemonic() уже создал стартовый набор legacy-адресов —
+            # сносим его и восстанавливаем РОВНО то, что было сохранено.
+            for a, i in list(wallet._addresses.items()):
+                if i.addr_type == 'p2pkh':
+                    wallet._scripthash_to_addr.pop(i.scripthash, None)
+                    wallet._addresses.pop(a, None)
+            # High-water метки берём из файла: новые адреса продолжатся с
+            # правильного индекса и не коллидируют с восстановленными.
+            wallet._receive_index = saved_r
+            wallet._change_index  = saved_c
+            for entry in data['legacy_addrs']:
+                wallet._restore_legacy_address(
+                    int(entry['index']), bool(entry['is_change']))
+        else:
+            # Старый формат (schema v2) без явного списка legacy —
+            # прежнее поведение: догенерируем адреса ОТ текущего фактического
+            # индекса ДО сохранённого. Индексы НЕ перезаписываем заранее:
+            # _generate_addresses стартует от текущего индекса и сам его
+            # продвигает. (В таких файлах удаления legacy по-прежнему не
+            # сохранятся — до первого save() в новом формате.)
+            wallet._generate_addresses(
+                count=max(0, saved_r - wallet._receive_index), change=False)
+            wallet._generate_addresses(
+                count=max(0, saved_c - wallet._change_index),  change=True)
 
         # SegWit-адреса восстанавливаем по сохранённым индексам деривации
         # (ключи HD, выводятся из mnemonic — храним только индекс+ветку).
@@ -685,6 +728,24 @@ class RGMWallet:
                 bytes.fromhex(entry['pubkey']),
                 bool(entry['is_change']))
         return wallet
+
+    def _restore_legacy_address(self, index: int, change: bool):
+        """Восстановить один legacy P2PKH-адрес по индексу деривации.
+        (Ключи HD — выводятся из mnemonic, храним только индекс+ветку.)"""
+        coin  = self.network['bip44_coin']
+        chain = 1 if change else 0
+        path  = f"m/44'/{coin}'/0'/{chain}/{index}"
+        child = self._hd_root.derive(path)
+        addr  = pubkey_to_p2pkh_address(child.pubkey, self.network)
+        script = address_to_script(addr, self.network)
+        sh    = script_to_scripthash(script)
+        if addr in self._addresses:
+            return
+        self._addresses[addr] = AddressInfo(
+            address=addr, script=script, scripthash=sh,
+            privkey=child.privkey, pubkey=child.pubkey,
+            path=path, addr_type='p2pkh', is_change=change, index=index)
+        self._scripthash_to_addr[sh] = addr
 
     def _restore_segwit_address(self, index: int, change: bool):
         """Восстановить один SegWit-адрес по индексу деривации."""
@@ -751,6 +812,19 @@ if __name__ == '__main__':
         print("ERROR: should have failed!")
     except ValueError as e:
         print(f"Wrong password rejected: OK ({e})")
+
+    # Test legacy deletion persists across reload
+    w3, _ = RGMWallet.create_new()
+    victim = w3.new_address('p2pkh')          # создаём лишний legacy-адрес
+    before = len(w3.get_all_addresses())
+    w3.remove_address(victim)                 # удаляем
+    with tempfile.NamedTemporaryFile(suffix='.rgmw', delete=False) as f:
+        p3 = f.name
+    w3.save(p3, 'testpassword')
+    w4 = RGMWallet.load(p3, 'testpassword')
+    assert victim not in w4._addresses, "Удалённый legacy-адрес воскрес после перезагрузки!"
+    print(f"Legacy deletion persists: OK (was {before}, victim stays deleted)")
+    os.unlink(p3)
 
     os.unlink(path)
     print("\nAll wallet tests passed!")

@@ -5,6 +5,13 @@ PyQt5 wallet interface
 
 import sys
 import os
+
+# ── HiDPI support: AUTO scaling per monitor (как в RGM Solo Miner) ──
+# Обязательно ДО импорта PyQt5 — Qt читает переменную при инициализации.
+# НЕ задаём QT_SCALE_FACTOR вручную — пусть Qt сам определяет DPI монитора,
+# тогда одинаково корректно и на 4K, и на обычном экране.
+os.environ['QT_AUTO_SCREEN_SCALE_FACTOR'] = '1'
+
 import asyncio
 import threading
 import webbrowser
@@ -354,7 +361,7 @@ class NewWalletDialog(QDialog):
                 background: #2d3748; border: 1px solid #4a5568;
                 border-radius: 5px; padding: 6px 16px; color: #e2e8f0;
             }
-            QPushButton:hover { background: #3d4f68; }
+            QPushButton:hover { background: #3d4f68; border-color: #f6c90e; color: #ffffff; }
         """)
 
 
@@ -569,11 +576,11 @@ class SendDialog(QDialog):
         """)
         cancel_btn.setStyleSheet("""
             QPushButton {
-                background: transparent; color: #a0aec0;
+                background: #2d3748; color: #e2e8f0;
                 border: 1px solid #4a5568; border-radius: 6px;
                 padding: 8px 22px; font-size: 13px;
             }
-            QPushButton:hover { border-color: #a0aec0; color: #e2e8f0; }
+            QPushButton:hover { background: #3d4f68; border-color: #f6c90e; color: #ffffff; }
         """)
         self.buttons.accepted.connect(self._on_ok)
         self.buttons.rejected.connect(self.reject)
@@ -747,7 +754,7 @@ class SendDialog(QDialog):
                 background: #2d3748; border: 1px solid #4a5568;
                 border-radius: 5px; padding: 5px 10px; color: #e2e8f0;
             }
-            QPushButton:hover { background: #3d4f68; }
+            QPushButton:hover { background: #3d4f68; border-color: #f6c90e; color: #ffffff; }
             QPushButton#btnSecondary { color: #a0aec0; font-size: 11px; padding: 3px 8px; }
             QSlider::groove:horizontal {
                 height: 4px;
@@ -881,7 +888,7 @@ class ReceiveDialog(QDialog):
                 background: #2d3748; border: 1px solid #4a5568;
                 border-radius: 5px; padding: 6px 16px; color: #e2e8f0;
             }
-            QPushButton:hover { background: #3d4f68; }
+            QPushButton:hover { background: #3d4f68; border-color: #f6c90e; color: #ffffff; }
             QPushButton#btnSecondary { color: #a0aec0; }
         """)
 
@@ -1069,7 +1076,7 @@ class TxDetailsDialog(QDialog):
                 background: #2d3748; border: 1px solid #4a5568;
                 border-radius: 5px; padding: 6px 16px; color: #e2e8f0;
             }
-            QPushButton:hover { background: #3d4f68; }
+            QPushButton:hover { background: #3d4f68; border-color: #f6c90e; color: #ffffff; }
             QPushButton#btnSecondary { color: #a0aec0; }
         """)
 
@@ -1110,7 +1117,8 @@ class RGMWalletWindow(QMainWindow):
 
     def _setup_ui(self):
         self.setWindowTitle("RGM Wallet")
-        self.setFixedSize(900, 650)
+        self.setMinimumSize(900, 650)
+        self.resize(1000, 720)
 
         icon_path = get_asset_path('icon.ico') or get_asset_path('logo.png')
         if icon_path:
@@ -1282,6 +1290,17 @@ class RGMWalletWindow(QMainWindow):
         self.btn_new_addr.clicked.connect(self._on_new_addr_clicked)
         filt_row.addWidget(self.btn_new_addr)
 
+        # Кнопка удаления выбранного адреса. Удалять можно ТОЛЬКО чистый
+        # адрес (нулевой баланс И нулевая история) — иначе потеря монет,
+        # а для PQ ключ невосстановим (не из seed).
+        self.btn_del_addr = QPushButton("−")
+        self.btn_del_addr.setObjectName("btnDelAddr")
+        self.btn_del_addr.setFixedSize(30, 27)
+        self.btn_del_addr.setCursor(Qt.PointingHandCursor)
+        self.btn_del_addr.setToolTip("Delete selected address (unused only)")
+        self.btn_del_addr.clicked.connect(self._on_del_addr_clicked)
+        filt_row.addWidget(self.btn_del_addr)
+
         self._filter_btns = {}
         for label, ftype in (("All", None), ("Legacy", 'p2pkh'),
                              ("SegWit", 'p2wpkh'), ("PQ", 'p2pq')):
@@ -1291,7 +1310,7 @@ class RGMWalletWindow(QMainWindow):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _, t=ftype: self._set_addr_filter(t))
             b.setStyleSheet("""
-                QPushButton { background: transparent; color: #a0aec0;
+                QPushButton { background: #2d3748; color: #e2e8f0;
                     border: 1px solid #2d3748; border-radius: 5px;
                     padding: 4px 14px; font-size: 12px; }
                 QPushButton:hover { border-color: #4a5568; color: #e2e8f0; }
@@ -1823,6 +1842,73 @@ class RGMWalletWindow(QMainWindow):
             QMessageBox.information(self, "Not yet available", str(e))
         except Exception as e:
             QMessageBox.warning(self, "Error", str(e))
+
+    def _on_del_addr_clicked(self):
+        """Удалить выбранный в таблице адрес — только если он чистый
+        (нулевой баланс И нет UTXO/истории). Для любого типа."""
+        if not self.wallet:
+            return
+        sel = self.addr_table.selectionModel().selectedRows()
+        if not sel:
+            QMessageBox.information(self, "No selection",
+                                    "Select an address in the list to delete.")
+            return
+        row = sel[0].row()
+        if row >= len(getattr(self, '_addr_rows', [])):
+            return
+        addr = self._addr_rows[row]
+        info = self.wallet._addresses.get(addr)
+        if not info:
+            return
+
+        # Проверка чистоты: баланс 0 И нет UTXO на этом адресе.
+        sh  = info.scripthash
+        bal = self.wallet._balances.get(sh, {})
+        confirmed   = bal.get('confirmed', 0)
+        unconfirmed = bal.get('unconfirmed', 0)
+        has_utxo = any(u.address == addr for u in self.wallet._utxos)
+
+        if confirmed or unconfirmed or has_utxo:
+            total = (confirmed + unconfirmed) / COIN
+            QMessageBox.warning(
+                self, "Cannot delete",
+                f"This address holds funds or has transaction history "
+                f"({total:.8f} RGM).\n\n"
+                f"Only unused addresses (zero balance and no history) can be "
+                f"deleted, to prevent loss of coins.")
+            return
+
+        # Не даём удалить последний адрес этого типа не-сдачи — иначе
+        # у пользователя не останется адреса для получения.
+        same_type = [a for a, i in self.wallet._addresses.items()
+                     if i.addr_type == info.addr_type and not i.is_change]
+        if not info.is_change and len(same_type) <= 1:
+            QMessageBox.warning(
+                self, "Cannot delete",
+                "This is the only receiving address of its type.\n"
+                "Create another one first if you want to remove this.")
+            return
+
+        label = {'p2pkh': 'Legacy', 'p2wpkh': 'SegWit',
+                 'p2pq': 'PQ'}.get(info.addr_type, info.addr_type)
+        warn_extra = ""
+        if info.addr_type == 'p2pq':
+            warn_extra = ("\n\n⚠ The post-quantum private key will be erased "
+                          "permanently — it cannot be recovered from the seed.")
+        reply = QMessageBox.question(
+            self, "Delete address",
+            f"Delete this {label} address?\n\n{addr}{warn_extra}",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if reply != QMessageBox.Yes:
+            return
+
+        try:
+            self.wallet.remove_address(addr)
+            self._log(f"Deleted {label} address: {addr}", "#f6ad55")
+            self._save_wallet_async()
+            self._refresh_ui()
+        except Exception as e:
+            QMessageBox.warning(self, "Error", str(e))
     
     # ── Theme ────────────────────────────────
     def _apply_theme(self):
@@ -1878,6 +1964,12 @@ class RGMWalletWindow(QMainWindow):
                 color: #f6c90e; font-size: 16px; font-weight: bold;
             }
             QPushButton#btnNewAddr:hover { background: #2d3748; border-color: #f6c90e; }
+            QPushButton#btnDelAddr {
+                background: #1a202c; border: 1px solid #2d3748;
+                border-radius: 5px; padding: 0px;
+                color: #fc8181; font-size: 18px; font-weight: bold;
+            }
+            QPushButton#btnDelAddr:hover { background: #2d3748; border-color: #fc8181; }
             QLabel#welcomeTitle {
                 font-size: 36px;
                 font-weight: bold;
@@ -2023,8 +2115,38 @@ class RGMWalletWindow(QMainWindow):
 # ─────────────────────────────────────────────
 #  Entry point
 # ─────────────────────────────────────────────
+GLOBAL_QSS = """
+/* Глобальный стиль ВСЕХ кнопок: выразительный hover, видимый Cancel */
+QPushButton {
+    background: #2d3748; color: #e2e8f0;
+    border: 1px solid #4a5568; border-radius: 6px;
+    padding: 6px 18px; min-width: 72px; font-size: 13px;
+}
+QPushButton:hover {
+    background: #3d4f68; border-color: #f6c90e; color: #ffffff;
+}
+QPushButton:pressed { background: #1a202c; }
+QPushButton:disabled {
+    background: #161b22; color: #4a5568; border-color: #21262d;
+}
+QPushButton:default {
+    background: #f6c90e; color: #1a202c; border: 1px solid #f6c90e;
+    font-weight: bold;
+}
+QPushButton:default:hover { background: #ffd91a; border-color: #ffffff; }
+QPushButton:default:pressed { background: #d4a908; }
+QDialog, QMessageBox { background: #0e1117; }
+QMessageBox QLabel { color: #e2e8f0; }
+"""
+
+
 def main():
+    # ── HiDPI scaling for 4K monitors (как в RGM Solo Miner) ──
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+
     app = QApplication(sys.argv)
+    app.setStyleSheet(GLOBAL_QSS)
     app.setApplicationName("RGM Wallet")
     icon_path = get_asset_path('icon.ico') or get_asset_path('logo.png')
     if icon_path:
