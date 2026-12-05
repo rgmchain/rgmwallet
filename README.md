@@ -25,8 +25,7 @@ Supports all three RGM address types, including post-quantum **ML-DSA-44** addre
 
 ## Features
 
-- **Seed phrase backup** — create a wallet, write down the recovery phrase, restore it
-  anywhere
+- **Wallet backups** cover seed-derived addresses and separately generated ML-DSA keys (see [Backups](#backups)).
 - **Encrypted wallet files** (`.rgmw`) protected by a password
 - **Three address types** — legacy `R…`, SegWit `rgm1q…`, and post-quantum `rgm1z…`
 - **Send and receive** with a fee editor and a recommended default
@@ -92,25 +91,18 @@ sha256sum -c SHA256SUMS.txt
 ## First run
 
 1. **Create New Wallet** — the wallet shows a recovery phrase
-2. **Write the phrase down on paper.** It is the only way to recover your coins if the
-   file is lost or the disk dies. Do not photograph it, do not put it in a password
+2. **Write the phrase down on paper.** It backs up the keys used for legacy and SegWit addresses. Do not photograph it, do not put it in a password
    manager synced to the cloud, do not send it to yourself
 3. Set a password — it encrypts the `.rgmw` file
-4. Save the file somewhere you back up
-
-To restore later: **Restore from Seed**, enter the phrase.
+4. Save the file somewhere you back up. See [Backups](#backups) before using a post-quantum address.
 
 ---
 
 ## Backups
 
-Keep at least two copies:
+Keep the **recovery phrase** on paper in a safe place. **Restore from Seed** uses it to recover seed-derived keys.
 
-- the **recovery phrase** on paper, somewhere physically safe
-- the **`.rgmw` file** on separate media
-
-The password protects the file if someone copies it. It does not protect you from losing
-the file — only the phrase does that.
+The wallet generates independent keys for post-quantum addresses (`rgm1z…`) and stores them in the encrypted **`.rgmw` file**. The phrase alone cannot recover those keys. After the wallet creates new post-quantum receive or change keys, save the updated wallet and copy the file to separate backup media. To recover those keys, choose **Open Wallet File** and unlock a backup containing them with its password.
 
 ---
 
